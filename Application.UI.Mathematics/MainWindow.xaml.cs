@@ -19,8 +19,8 @@ namespace RW.Application.UI.Mathematics
         {
             InitializeComponent();
         }
-        private void ParseButton_Click(object sender, RoutedEventArgs e) => Run();
-
+        private void FactorButton_Click(object sender, RoutedEventArgs e) => Run();
+        private void ExpandButton_Click(object sender, RoutedEventArgs e) => Expand();
         private void InputBox_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter) Run();
@@ -66,6 +66,26 @@ namespace RW.Application.UI.Mathematics
             {
                 StatusBlock.Text = ex.Message;
             }
+        }
+
+        public void Expand()
+        {
+            StatusBlock.Text = "";
+            FactorsList.ItemsSource = null;
+            ExpandedText.Text = "";
+
+            var expr = InputBox.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(expr))
+            {
+                StatusBlock.Text = "Enter a polynomial expression.";
+                return;
+            }
+            var factors = Factor.ParseMany(expr);
+            var factorResults = Factor.Product(factors.ToArray());
+            //var x =Factor.ProductFromString("(a+h)^3");
+            //var polynomial = Polynomial.Parse(expr);
+            //var factors = PolynomialFactorization.Factorize(polynomial);
+            ExpandedText.Text = PrettyPrintPolynomial(PolynomialExpansion.Expand(factorResults));
         }
 
         /// <summary>
