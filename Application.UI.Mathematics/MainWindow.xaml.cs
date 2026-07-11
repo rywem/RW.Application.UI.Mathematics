@@ -1,175 +1,210 @@
-﻿using org.mariuszgromada.math.mxparser;
-using RW.Application.UI.Mathematics.GUI;
-using RW.Library.Mathematics.Polynomials;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
+using RW.Application.UI.Mathematics.Formatting;
+using RW.Application.UI.Mathematics.GUI;
+using RW.Library.Mathematics.Polynomials;
+using RW.Service.Mathematics;
+using RW.Service.Mathematics.Solvers;
 
 namespace RW.Application.UI.Mathematics
 {
     /// <summary>
-    /// Interaction logic for MainWindow.xaml
+    /// Interaction logic for MainWindow.xaml.
+    /// The window drives the AngouriMath-backed <see cref="AngouriMathService"/> for general
+    /// algebra, and additionally shows the custom RW.Library.Mathematics exact integer
+    /// factorization when the user factors a univariate polynomial.
     /// </summary>
     public partial class MainWindow : Window
     {
+        private readonly AngouriMathService _algebra = new();
+
         public MainWindow()
         {
             InitializeComponent();
         }
-        private void FactorButton_Click(object sender, RoutedEventArgs e) => Run();
-        private void ExpandButton_Click(object sender, RoutedEventArgs e) => Expand();
+
+        // ----------------------------------------------------------------- input
+
+        private string Input => InputBox.Text?.Trim() ?? string.Empty;
+
+        private string Variable =>
+            string.IsNullOrWhiteSpace(VariableBox.Text) ? "x" : VariableBox.Text.Trim();
+
         private void InputBox_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Enter) Run();
+            if (e.Key == Key.Enter)
+                Simplify_Click(sender, e);
         }
 
-        private void Run()
+        // ----------------------------------------------------------------- operations
+
+        private void Simplify_Click(object sender, RoutedEventArgs e)
+            => Run("SIMPLIFIED", _algebra.Simplify(Input));
+
+        private void Expand_Click(object sender, RoutedEventArgs e)
+            => Run("EXPANDED", _algebra.Expand(Input));
+
+        private void Solve_Click(object sender, RoutedEventArgs e)
+            => Run($"SOLVE FOR {Variable}", _algebra.Solve(Input, Variable));
+
+        private void Differentiate_Click(object sender, RoutedEventArgs e)
+            => Run($"d/d{Variable}", _algebra.Differentiate(Input, Variable));
+
+        private void Integrate_Click(object sender, RoutedEventArgs e)
+            => Run($"∫ d{Variable}", _algebra.Integrate(Input, Variable));
+
+        private void Evaluate_Click(object sender, RoutedEventArgs e)
+            => Run("VALUE", _algebra.Evaluate(Input));
+
+        private void Factor_Click(object sender, RoutedEventArgs e)
         {
-            StatusBlock.Text = "";
-            FactorsList.ItemsSource = null;
-            ExpandedText.Text = "";
-
-            var expr = InputBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(expr))
-            {
-                StatusBlock.Text = "Enter a polynomial expression.";
-                return;
-            }
-
+            // The custom RW.Library.Mathematics engine performs genuine polynomial
+            // factorization (rational-root + synthetic division); AngouriMath's Factorize
+            // leaves most quadratics untouched. Prefer the custom engine and fall back to
+            // AngouriMath only for inputs it cannot handle (e.g. multivariate).
             try
             {
-                // Parse
-                var poly = Polynomial.Parse(expr);
-
-                // Factorize (univariate only per your implementation)
-                var factorTree = PolynomialFactorization.Factorize(poly);
-
-                // Expand back
-                var expanded = PolynomialExpansion.Expand(factorTree);
-
-                // Show flattened factors for readability
-                var flattened = FlattenProductFactors(factorTree)
-                    .Select(PrettyPrintPolynomial)
+                var polynomial = Polynomial.Parse(Input);
+                var factorTree = PolynomialFactorization.Factorize(polynomial);
+                var factors = FlattenProductFactors(factorTree)
+                    .Where(p => !IsUnitConstant(p))
                     .ToList();
 
-                // If nothing flattened (shouldn't happen), at least show the leaf
-                if (flattened.Count == 0)
-                    flattened.Add(PrettyPrintPolynomial(expanded));
+                if (factors.Count == 0)
+                    factors.Add(PolynomialExpansion.Expand(factorTree));
 
-                FactorsList.ItemsSource = flattened;
-                ExpandedText.Text = PrettyPrintPolynomial(expanded);
+                OperationLabel.Text = "FACTORED";
+                SetStatus(null);
+                HideSolutions();
+                ResultText.Text = PolynomialFormatter.FactorsToDisplay(factors);
+                SetFormula(PolynomialFormatter.FactorsToLatex(factors));
+
+                FactorsList.ItemsSource = factors.Select(PolynomialFormatter.ToDisplay).ToList();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                StatusBlock.Text = ex.Message;
+                // Not a univariate integer polynomial — let AngouriMath try.
+                Run("FACTORED", _algebra.Factor(Input));
+                FactorsList.ItemsSource = new[] { "(exact factorization only supports univariate integer polynomials)" };
             }
         }
 
-        public void Expand()
-        {
-            StatusBlock.Text = "";
-            FactorsList.ItemsSource = null;
-            ExpandedText.Text = "";
+        private static bool IsUnitConstant(Polynomial p) =>
+            p.Terms.All(t => t.Variables.Count == 0) && p.Terms.Sum(t => t.Coefficient) == 1;
 
-            var expr = InputBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(expr))
+        // ----------------------------------------------------------------- rendering
+
+        /// <summary>
+        /// Push an <see cref="AlgebraResult"/> onto the result surface: LaTeX, plain text,
+        /// solutions and error state.
+        /// </summary>
+        private void Run(string label, AlgebraResult result)
+        {
+            OperationLabel.Text = label;
+            SetStatus(null);
+            HideSolutions();
+
+            if (!result.Success)
             {
-                StatusBlock.Text = "Enter a polynomial expression.";
+                SetStatus(result.Error);
+                ResultText.Text = "—";
+                SetFormula(string.Empty);
+                FactorsList.ItemsSource = null;
                 return;
             }
-            var factors = Factor.ParseMany(expr);
-            var factorResults = Factor.Product(factors.ToArray());
-            //var x =Factor.ProductFromString("(a+h)^3");
-            //var polynomial = Polynomial.Parse(expr);
-            //var factors = PolynomialFactorization.Factorize(polynomial);
-            ExpandedText.Text = PrettyPrintPolynomial(PolynomialExpansion.Expand(factorResults));
-        }
 
-        /// <summary>
-        /// Flattens a Factor tree into multiplicative leaves.
-        /// Each returned item is a Polynomial (integer coefficients per your guarantees).
-        /// </summary>
-        private static IEnumerable<Polynomial> FlattenProductFactors(Factor f)
-        {
-            var list = new List<Polynomial>();
-            Collect(f, list);
-            // Combine any adjacent pure-constant leaves into a single constant (optional)
-            var (constVal, others) = SplitConstants(list);
-            if (constVal.HasValue)
-                yield return new Polynomial(new Term(constVal.Value));
+            ResultText.Text = result.Result;
+            SetFormula(result.Latex);
 
-            foreach (var p in others)
-                yield return p;
-
-            static void Collect(Factor n, List<Polynomial> acc)
+            if (result.Solutions.Count > 0)
             {
-                if (n.IsLeaf && n.Polynomial != null)
-                {
-                    acc.Add(n.Polynomial);
-                    return;
-                }
-                foreach (var c in n.Children)
-                    Collect(c, acc);
-            }
-
-            static (int? constant, List<Polynomial> others) SplitConstants(List<Polynomial> polys)
-            {
-                int running = 1;
-                bool hasConst = false;
-                var nonConst = new List<Polynomial>();
-
-                foreach (var p in polys)
-                {
-                    // detect pure constant polynomial
-                    if (p.Terms.All(t => t.Variables.Count == 0))
-                    {
-                        var sum = p.Terms.Sum(t => t.Coefficient);
-                        running = checked(running * sum);
-                        hasConst = true;
-                    }
-                    else
-                    {
-                        nonConst.Add(p);
-                    }
-                }
-                return (hasConst ? running : (int?)null, nonConst);
+                SolutionsList.ItemsSource = result.Solutions
+                    .Select((s, i) => $"{Variable}{ToSubscript(i + 1)} = {s}")
+                    .ToList();
+                SolutionsHeader.Visibility = Visibility.Visible;
+                SolutionsList.Visibility = Visibility.Visible;
             }
         }
 
-        /// <summary>
-        /// Uses Polynomial.ToString but inserts spaces around +/− for nicer reading.
-        /// </summary>
-        private static string PrettyPrintPolynomial(Polynomial p)
+        private void SetFormula(string latex)
         {
-            var raw = p.ToString();
-            // insert spaces around plus/minus that are not at start
-            var pretty = raw.Replace("+", " + ").Replace("-", " - ");
-            // collapse any double spaces that may appear
-            while (pretty.Contains("  "))
-                pretty = pretty.Replace("  ", " ");
-            return pretty.Trim();
+            try
+            {
+                ResultFormula.Formula = string.IsNullOrWhiteSpace(latex) ? string.Empty : latex;
+            }
+            catch
+            {
+                // WpfMath could not render this particular LaTeX; the plain-text result still stands.
+                ResultFormula.Formula = string.Empty;
+            }
         }
+
+        private void SetStatus(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+            {
+                StatusBlock.Visibility = Visibility.Collapsed;
+                StatusBlock.Text = string.Empty;
+            }
+            else
+            {
+                StatusBlock.Text = message;
+                StatusBlock.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void HideSolutions()
+        {
+            SolutionsList.ItemsSource = null;
+            SolutionsList.Visibility = Visibility.Collapsed;
+            SolutionsHeader.Visibility = Visibility.Collapsed;
+        }
+
+        private static string ToSubscript(int n)
+        {
+            const string subscripts = "₀₁₂₃₄₅₆₇₈₉";
+            return string.Concat(n.ToString().Select(c => subscripts[c - '0']));
+        }
+
+        // ----------------------------------------------------------------- windows
 
         private void OpenEquationPlotter_Click(object sender, RoutedEventArgs e)
         {
-            EquationPlotter plotter = null;
-            if (!string.IsNullOrEmpty(InputBox.Text))
-            // create and show the EquationPlotter window
-                plotter = new RW.Application.UI.Mathematics.GUI.EquationPlotter(InputBox.Text);
-            else
-                plotter = new RW.Application.UI.Mathematics.GUI.EquationPlotter();
+            var plotter = string.IsNullOrWhiteSpace(Input)
+                ? new EquationPlotter()
+                : new EquationPlotter(Input);
+            plotter.Owner = this;
             plotter.Show();
         }
-        //OpenLaTeXExample_Click
+
         private void OpenLaTeXExample_Click(object sender, RoutedEventArgs e)
         {
-            // create and show the EquationPlotter window
-            var latexExample = new RW.Application.UI.Mathematics.GUI.LaTeXExample();
-            latexExample.Show();
+            var latex = new LaTeXExample { Owner = this };
+            latex.Show();
+        }
+
+        // ----------------------------------------------------------------- polynomial helpers
+
+        /// <summary>Flatten a factor tree into its multiplicative leaf polynomials.</summary>
+        private static IEnumerable<Polynomial> FlattenProductFactors(Factor factor)
+        {
+            var leaves = new List<Polynomial>();
+            Collect(factor, leaves);
+            return leaves;
+
+            static void Collect(Factor node, List<Polynomial> acc)
+            {
+                if (node.IsLeaf && node.Polynomial != null)
+                {
+                    acc.Add(node.Polynomial);
+                    return;
+                }
+                foreach (var child in node.Children)
+                    Collect(child, acc);
+            }
         }
     }
-
 }
