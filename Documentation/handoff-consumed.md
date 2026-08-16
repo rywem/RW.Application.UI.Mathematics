@@ -2,7 +2,7 @@
 
 The **WPF desktop** algebra calculator. The only Windows-locked project in the collection.
 
-**Read [`Solutions/Mathematics/HANDOFF.md`](../../Solutions/Mathematics/HANDOFF.md) first.**
+**Read [`Solutions/Mathematics/handoff-consumed.md`](../../Solutions/Mathematics/handoff-consumed.md) first.**
 
 **Path:** `E:\Development\Projects\RW.Application.UI.Mathematics`
 **Branch:** `feature/rw-math-workbench` (pushed to `github.com/rywem/RW.Application.UI.Mathematics`)
